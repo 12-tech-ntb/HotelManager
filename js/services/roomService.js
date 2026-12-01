@@ -49,30 +49,40 @@ export function mapRoomToDB(data) {
 
 export const roomService = {
   /**
-   * Retrieve all rooms from Supabase
+   * Retrieve all rooms from Supabase.
+   * Uses in-flight deduplication and smart cache via store.fetchOnce().
+   * Concurrent callers within the same render cycle share one network request.
    * @returns {Promise<Array>}
    */
   async getAllRooms() {
-    try {
-      const { data, error } = await supabase
-        .from('rooms')
-        .select('*')
-        .order('room_number', { ascending: true });
+    return store.fetchOnce('rooms', async () => {
+      try {
+        const { data, error } = await supabase
+          .from('rooms')
+          .select('*')
+          .order('room_number', { ascending: true });
 
-      if (error) {
-        console.error('[roomService.getAllRooms] Lỗi truy vấn Supabase:', error);
-        toast.show('Không thể tải danh sách phòng: ' + error.message, 'error');
+        if (error) {
+          console.error('[roomService.getAllRooms] Lỗi truy vấn Supabase:', error);
+          toast.show('Không thể tải danh sách phòng: ' + error.message, 'error');
+          return store.get('rooms') || [];
+        }
+
+        return (data || []).map(mapRoomFromDB);
+      } catch (err) {
+        console.error('[roomService.getAllRooms] Ngoại lệ kết nối:', err);
+        toast.show('Lỗi kết nối khi tải danh sách phòng: ' + err.message, 'error');
         return store.get('rooms') || [];
       }
+    });
+  },
 
-      const rooms = (data || []).map(mapRoomFromDB);
-      store.set('rooms', rooms);
-      return rooms;
-    } catch (err) {
-      console.error('[roomService.getAllRooms] Ngoại lệ kết nối:', err);
-      toast.show('Lỗi kết nối khi tải danh sách phòng: ' + err.message, 'error');
-      return store.get('rooms') || [];
-    }
+  /**
+   * Invalidate the rooms cache and force a fresh fetch on next call.
+   * Must be called after any mutation that bypasses the store update path.
+   */
+  invalidateCache() {
+    store.markDirty('rooms');
   },
 
   /**
@@ -102,18 +112,20 @@ export const roomService = {
   },
 
   /**
-   * Filter rooms by search keyword, room type, status, and floor
+   * Filter rooms by search keyword, room type, status, and floor.
+   * Reads directly from the in-memory cache (store) for instant response.
+   * Does NOT trigger a new Supabase request; call getAllRooms() first if cache may be stale.
    * @param {Object} filters { search, type, status, floor }
-   * @returns {Promise<Array>}
+   * @returns {Array}
    */
-  async filterRooms({ search = '', type = 'all', status = 'all', floor = 'all' } = {}) {
-    let rooms = await this.getAllRooms();
+  filterRoomsFromCache({ search = '', type = 'all', status = 'all', floor = 'all' } = {}) {
+    let rooms = store.get('rooms') || [];
 
     // Filter by keyword (room number or room type name)
     if (search && search.trim() !== '') {
       const keyword = search.trim().toLowerCase();
-      rooms = rooms.filter(r => 
-        r.roomNumber.toLowerCase().includes(keyword) || 
+      rooms = rooms.filter(r =>
+        r.roomNumber.toLowerCase().includes(keyword) ||
         r.type.toLowerCase().includes(keyword) ||
         `phòng ${r.roomNumber}`.toLowerCase().includes(keyword)
       );
@@ -135,6 +147,17 @@ export const roomService = {
     }
 
     return rooms;
+  },
+
+  /**
+   * @deprecated Use filterRoomsFromCache() for instant results after initial load.
+   * Kept for backward compatibility; now reads from cache via getAllRooms().
+   * @param {Object} filters { search, type, status, floor }
+   * @returns {Promise<Array>}
+   */
+  async filterRooms({ search = '', type = 'all', status = 'all', floor = 'all' } = {}) {
+    await this.getAllRooms(); // ensures cache is populated
+    return this.filterRoomsFromCache({ search, type, status, floor });
   },
 
   /**

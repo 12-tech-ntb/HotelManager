@@ -9,13 +9,24 @@ import { bookingService } from '../services/bookingService.js';
 import { formatCurrency, formatDate, getBookingStatusBadge, getInitials, escapeHTML, onReady } from '../core/utils.js';
 import { subscribeHotelRealtime } from '../core/realtime.js';
 import { initLucideIcons } from '../main.js';
+import { authReadyPromise } from '../main.js';
+import { store } from '../core/state.js';
 
 onReady(async () => {
   try {
+    // Chờ Auth Guard hoàn tất trước khi gọi bất kỳ API Supabase nào
+    const session = await authReadyPromise;
+    if (!session) return; // Đang redirect sang login, dừng lại
+
     await renderDashboard();
     subscribeHotelRealtime({
       tables: ['rooms', 'bookings'],
-      onAnyChange: () => renderDashboard()
+      onAnyChange: () => {
+        // Invalidate cache để lần render tiếp theo lấy dữ liệu mới từ Supabase
+        store.markDirty('rooms');
+        store.markDirty('bookings');
+        renderDashboard();
+      }
     });
   } catch (error) {
     console.error('Error rendering dashboard:', error);

@@ -48,30 +48,38 @@ export function mapCustomerToDB(c) {
 
 export const customerService = {
   /**
-   * Retrieve all customers from Supabase
+   * Retrieve all customers from Supabase.
+   * Uses in-flight deduplication and smart cache via store.fetchOnce().
    * @returns {Promise<Array>}
    */
   async getAllCustomers() {
-    try {
-      const { data, error } = await supabase
-        .from('customers')
-        .select('*')
-        .order('created_at', { ascending: false });
+    return store.fetchOnce('customers', async () => {
+      try {
+        const { data, error } = await supabase
+          .from('customers')
+          .select('*')
+          .order('created_at', { ascending: false });
 
-      if (error) {
-        console.error('[customerService.getAllCustomers] Lỗi Supabase:', error);
-        toast.show('Không thể tải danh sách khách hàng: ' + error.message, 'error');
+        if (error) {
+          console.error('[customerService.getAllCustomers] Lỗi Supabase:', error);
+          toast.show('Không thể tải danh sách khách hàng: ' + error.message, 'error');
+          return store.get('customers') || [];
+        }
+
+        return (data || []).map(mapCustomerFromDB);
+      } catch (err) {
+        console.error('[customerService.getAllCustomers] Ngoại lệ kết nối:', err);
+        toast.show('Lỗi kết nối khi tải danh sách khách hàng: ' + err.message, 'error');
         return store.get('customers') || [];
       }
+    });
+  },
 
-      const customers = (data || []).map(mapCustomerFromDB);
-      store.set('customers', customers);
-      return customers;
-    } catch (err) {
-      console.error('[customerService.getAllCustomers] Ngoại lệ kết nối:', err);
-      toast.show('Lỗi kết nối khi tải danh sách khách hàng: ' + err.message, 'error');
-      return store.get('customers') || [];
-    }
+  /**
+   * Invalidate the customers cache and force a fresh fetch on next call.
+   */
+  invalidateCache() {
+    store.markDirty('customers');
   },
 
   /**
@@ -130,12 +138,13 @@ export const customerService = {
   },
 
   /**
-   * Filter customers by search keyword and category
+   * Filter customers by search keyword and category.
+   * Reads directly from the in-memory cache for instant response.
    * @param {Object} filters { search, category }
-   * @returns {Promise<Array>}
+   * @returns {Array}
    */
-  async filterCustomers({ search = '', category = 'all' } = {}) {
-    let customers = await this.getAllCustomers();
+  filterCustomersFromCache({ search = '', category = 'all' } = {}) {
+    let customers = store.get('customers') || [];
 
     if (search && search.trim() !== '') {
       const keyword = search.trim().toLowerCase();
@@ -155,6 +164,16 @@ export const customerService = {
     }
 
     return customers;
+  },
+
+  /**
+   * @deprecated Use filterCustomersFromCache() for instant results after initial load.
+   * @param {Object} filters { search, category }
+   * @returns {Promise<Array>}
+   */
+  async filterCustomers({ search = '', category = 'all' } = {}) {
+    await this.getAllCustomers();
+    return this.filterCustomersFromCache({ search, category });
   },
 
   /**
@@ -221,8 +240,10 @@ export const customerService = {
       }
 
       const newCustomer = mapCustomerFromDB(createdRow);
-      const customers = store.get('customers') || [];
-      store.set('customers', [newCustomer, ...customers]);
+      if (!store.isDirty('customers')) {
+        const customers = store.get('customers') || [];
+        store.set('customers', [newCustomer, ...customers]);
+      }
       return newCustomer;
     } catch (err) {
       console.error('[customerService.createCustomer] Ngoại lệ:', err);

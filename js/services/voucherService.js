@@ -47,30 +47,38 @@ export function mapVoucherToDB(v) {
 
 export const voucherService = {
   /**
-   * Retrieve all vouchers from Supabase
+   * Retrieve all vouchers from Supabase.
+   * Uses in-flight deduplication and smart cache via store.fetchOnce().
    * @returns {Promise<Array>}
    */
   async getAllVouchers() {
-    try {
-      const { data, error } = await supabase
-        .from('vouchers')
-        .select('*')
-        .order('created_at', { ascending: false });
+    return store.fetchOnce('vouchers', async () => {
+      try {
+        const { data, error } = await supabase
+          .from('vouchers')
+          .select('*')
+          .order('created_at', { ascending: false });
 
-      if (error) {
-        console.error('[voucherService.getAllVouchers] Lỗi Supabase:', error);
-        toast.show('Không thể tải danh sách voucher: ' + error.message, 'error');
+        if (error) {
+          console.error('[voucherService.getAllVouchers] Lỗi Supabase:', error);
+          toast.show('Không thể tải danh sách voucher: ' + error.message, 'error');
+          return store.get('vouchers') || [];
+        }
+
+        return (data || []).map(mapVoucherFromDB);
+      } catch (err) {
+        console.error('[voucherService.getAllVouchers] Ngoại lệ kết nối:', err);
+        toast.show('Lỗi kết nối khi tải danh sách voucher: ' + err.message, 'error');
         return store.get('vouchers') || [];
       }
+    });
+  },
 
-      const vouchers = (data || []).map(mapVoucherFromDB);
-      store.set('vouchers', vouchers);
-      return vouchers;
-    } catch (err) {
-      console.error('[voucherService.getAllVouchers] Ngoại lệ kết nối:', err);
-      toast.show('Lỗi kết nối khi tải danh sách voucher: ' + err.message, 'error');
-      return store.get('vouchers') || [];
-    }
+  /**
+   * Invalidate the vouchers cache and force a fresh fetch on next call.
+   */
+  invalidateCache() {
+    store.markDirty('vouchers');
   },
 
   /**
@@ -113,12 +121,13 @@ export const voucherService = {
   },
 
   /**
-   * Filter vouchers locally after fetching fresh list
+   * Filter vouchers locally from cache.
+   * Reads directly from the in-memory cache for instant response.
    * @param {Object} filters { search, type, status }
-   * @returns {Promise<Array>}
+   * @returns {Array}
    */
-  async filterVouchers({ search = '', type = 'all', status = 'all' } = {}) {
-    let vouchers = await this.getAllVouchers();
+  filterVouchersFromCache({ search = '', type = 'all', status = 'all' } = {}) {
+    let vouchers = store.get('vouchers') || [];
 
     if (search && search.trim() !== '') {
       const kw = search.trim().toLowerCase();
@@ -139,6 +148,16 @@ export const voucherService = {
     }
 
     return vouchers;
+  },
+
+  /**
+   * @deprecated Use filterVouchersFromCache() for instant results after initial load.
+   * @param {Object} filters { search, type, status }
+   * @returns {Promise<Array>}
+   */
+  async filterVouchers({ search = '', type = 'all', status = 'all' } = {}) {
+    await this.getAllVouchers();
+    return this.filterVouchersFromCache({ search, type, status });
   },
 
   /**
@@ -198,8 +217,10 @@ export const voucherService = {
       }
 
       const mapped = mapVoucherFromDB(created);
-      const list = store.get('vouchers') || [];
-      store.set('vouchers', [mapped, ...list]);
+      if (!store.isDirty('vouchers')) {
+        const list = store.get('vouchers') || [];
+        store.set('vouchers', [mapped, ...list]);
+      }
       return mapped;
     } catch (err) {
       console.error('[voucherService.createVoucher] Ngoại lệ:', err);
@@ -346,6 +367,8 @@ export const voucherService = {
 
       if (updateError) {
         console.warn('[voucherService.incrementVoucherUsage] Không thể tăng used_count:', updateError.message);
+      } else {
+        store.markDirty('vouchers');
       }
     } catch (err) {
       console.warn('[voucherService.incrementVoucherUsage] Ngoại lệ:', err);

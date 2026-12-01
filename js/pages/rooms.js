@@ -8,6 +8,8 @@ import { formatCurrency, getRoomStatusBadge, escapeHTML, onReady, withButtonLoad
 import { subscribeHotelRealtime } from '../core/realtime.js';
 import { toast } from '../core/toast.js';
 import { initLucideIcons } from '../main.js';
+import { authReadyPromise } from '../main.js';
+import { store } from '../core/state.js';
 
 // Page Local State
 const state = {
@@ -24,11 +26,18 @@ const state = {
 
 onReady(async () => {
   try {
+    // Chờ Auth Guard hoàn tất trước khi gọi bất kỳ API Supabase nào
+    const session = await authReadyPromise;
+    if (!session) return;
+
     initElements();
     await loadRooms();
     subscribeHotelRealtime({
       tables: ['rooms'],
-      onRoomsChange: () => loadRooms()
+      onRoomsChange: () => {
+        store.markDirty('rooms');
+        loadRooms();
+      }
     });
   } catch (err) {
     console.error('Error initializing rooms page:', err);
@@ -245,11 +254,12 @@ function toggleViewContainers() {
  * Load and render rooms list
  */
 async function loadRooms() {
-  await populateFloorFilter();
-
-  const filteredRooms = await roomService.filterRooms(state.filters);
+  // Fetch once from Supabase (or from cache if already loaded)
   const allRooms = await roomService.getAllRooms();
+  // Filter synchronously from in-memory cache – no extra network request
+  const filteredRooms = roomService.filterRoomsFromCache(state.filters);
 
+  await populateFloorFilter();
   renderCounts(filteredRooms.length, allRooms.length);
   renderGrid(filteredRooms);
   renderTable(filteredRooms);

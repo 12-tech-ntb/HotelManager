@@ -49,13 +49,14 @@ export const checkinService = {
   },
 
   /**
-   * Get arrivals (Check-in list)
-   * @param {Object} options { search }
+   * Get arrivals (Check-in list).
+   * Reads from cached bookings to avoid duplicate Supabase calls.
+   * @param {Object} options { search, bookings? } – pass pre-fetched bookings to skip getAllBookings()
    * @returns {Promise<Array>}
    */
-  async getArrivals({ search = '' } = {}) {
-    const bookings = await bookingService.getAllBookings();
-    let list = bookings.filter(b => b.status === 'confirmed' || b.status === 'pending');
+  async getArrivals({ search = '', bookings = null } = {}) {
+    const allBookings = bookings || await bookingService.getAllBookings();
+    let list = allBookings.filter(b => b.status === 'confirmed' || b.status === 'pending');
 
     if (search && search.trim() !== '') {
       const kw = search.trim().toLowerCase();
@@ -73,13 +74,14 @@ export const checkinService = {
   },
 
   /**
-   * Get departures (Check-out list: In-house guests)
-   * @param {Object} options { search }
+   * Get departures (Check-out list: In-house guests).
+   * Reads from cached bookings to avoid duplicate Supabase calls.
+   * @param {Object} options { search, bookings? } – pass pre-fetched bookings to skip getAllBookings()
    * @returns {Promise<Array>}
    */
-  async getDepartures({ search = '' } = {}) {
-    const bookings = await bookingService.getAllBookings();
-    let list = bookings.filter(b => b.status === 'checked_in');
+  async getDepartures({ search = '', bookings = null } = {}) {
+    const allBookings = bookings || await bookingService.getAllBookings();
+    let list = allBookings.filter(b => b.status === 'checked_in');
 
     if (search && search.trim() !== '') {
       const kw = search.trim().toLowerCase();
@@ -97,14 +99,19 @@ export const checkinService = {
   },
 
   /**
-   * Get all active front desk operations (Arrivals + Departures)
+   * Get all active front desk operations (Arrivals + Departures).
+   * Fetches bookings ONCE and passes the result to both getArrivals() and getDepartures()
+   * to eliminate the duplicate Supabase call that existed previously.
    * @param {Object} options { search }
    * @returns {Promise<Array>}
    */
   async getAllActivities({ search = '' } = {}) {
+    // Single fetch – both getArrivals/getDepartures receive the same pre-fetched array
+    const allBookings = await bookingService.getAllBookings();
+
     const [arrivals, departures] = await Promise.all([
-      this.getArrivals({ search }),
-      this.getDepartures({ search })
+      this.getArrivals({ search, bookings: allBookings }),
+      this.getDepartures({ search, bookings: allBookings })
     ]);
 
     const mappedArrivals = arrivals.map(item => ({ ...item, activityType: 'checkin' }));
@@ -153,7 +160,8 @@ export const checkinService = {
       // Đồng bộ trạng thái Phòng -> 'occupied'
       await roomService.updateRoomStatus(room.id, 'occupied');
 
-      // Đồng bộ store
+      // Đồng bộ store & đánh dấu customers dirty (trigger DB tự cộng visits/total_spent)
+      store.markDirty('customers');
       const bookings = store.get('bookings') || [];
       const idx = bookings.findIndex(b => b.id === bookingId);
       if (idx !== -1) {
@@ -212,7 +220,8 @@ export const checkinService = {
       // Đồng bộ trạng thái phòng -> 'cleaning'
       await roomService.updateRoomStatus(targetBooking.roomId, 'cleaning');
 
-      // Đồng bộ store
+      // Đồng bộ store & đánh dấu customers dirty (trigger DB tự cộng visits/total_spent)
+      store.markDirty('customers');
       const bookings = store.get('bookings') || [];
       const idx = bookings.findIndex(b => b.id === bookingId);
       if (idx !== -1) {

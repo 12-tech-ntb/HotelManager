@@ -8,6 +8,8 @@ import { formatCurrency, formatDate, calculateNights, getBookingStatusBadge, get
 import { subscribeHotelRealtime } from '../core/realtime.js';
 import { toast } from '../core/toast.js';
 import { initLucideIcons } from '../main.js';
+import { authReadyPromise } from '../main.js';
+import { store } from '../core/state.js';
 
 // Page Controller State
 const state = {
@@ -18,11 +20,19 @@ const state = {
 
 onReady(async () => {
   try {
+    // Chờ Auth Guard hoàn tất trước khi gọi bất kỳ API Supabase nào
+    const session = await authReadyPromise;
+    if (!session) return;
+
     initElements();
     await refreshFrontDesk();
     subscribeHotelRealtime({
       tables: ['rooms', 'bookings'],
-      onAnyChange: () => refreshFrontDesk()
+      onAnyChange: () => {
+        store.markDirty('rooms');
+        store.markDirty('bookings');
+        refreshFrontDesk();
+      }
     });
   } catch (err) {
     console.error('Error initializing front desk page:', err);

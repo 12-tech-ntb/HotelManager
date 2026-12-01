@@ -7,6 +7,7 @@ import { customerService } from '../services/customerService.js';
 import { formatCurrency, escapeHTML, onReady, withButtonLoading } from '../core/utils.js';
 import { toast } from '../core/toast.js';
 import { initLucideIcons } from '../main.js';
+import { authReadyPromise } from '../main.js';
 
 // ─── Page Local State ───────────────────────────────────────────────────────
 const state = {
@@ -22,6 +23,10 @@ const state = {
 // ─── Bootstrap ───────────────────────────────────────────────────────────────
 onReady(async () => {
   try {
+    // Chờ Auth Guard hoàn tất trước khi gọi bất kỳ API Supabase nào
+    const session = await authReadyPromise;
+    if (!session) return;
+
     setCurrentDate();
     initElements();
     await loadPage();
@@ -165,8 +170,9 @@ async function loadKpiCards() {
 }
 
 async function loadTable() {
-  const customers = await customerService.filterCustomers(state.filters);
+  // Fetch once from Supabase (or cache); then filter synchronously from memory
   const allCustomers = await customerService.getAllCustomers();
+  const customers = customerService.filterCustomersFromCache(state.filters);
 
   renderTable(customers);
   renderCount(customers.length, allCustomers.length);

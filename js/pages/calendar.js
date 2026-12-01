@@ -9,6 +9,8 @@ import { formatCurrency, formatDate, calculateNights, getBookingStatusBadge, get
 import { subscribeHotelRealtime } from '../core/realtime.js';
 import { toast } from '../core/toast.js';
 import { initLucideIcons } from '../main.js';
+import { authReadyPromise } from '../main.js';
+import { store } from '../core/state.js';
 
 // Calendar Page State
 const state = {
@@ -24,11 +26,19 @@ const state = {
 
 onReady(async () => {
   try {
+    // Chờ Auth Guard hoàn tất trước khi gọi bất kỳ API Supabase nào
+    const session = await authReadyPromise;
+    if (!session) return;
+
     initControls();
     await loadCalendarData();
     subscribeHotelRealtime({
       tables: ['rooms', 'bookings'],
-      onAnyChange: () => loadCalendarData()
+      onAnyChange: () => {
+        store.markDirty('rooms');
+        store.markDirty('bookings');
+        loadCalendarData();
+      }
     });
   } catch (err) {
     console.error('Error initializing room calendar:', err);

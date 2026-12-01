@@ -9,10 +9,11 @@ import { onReady } from './core/utils.js';
 // ============================================================================
 // 1. AUTH GUARD CHO TOÀN BỘ TRANG QUẢN LÝ
 // ============================================================================
-// Chạy top-level await ngay khi module nạp để kiểm tra phiên đăng nhập:
-// - Nếu chưa đăng nhập: lập tức chuyển hướng về trang login, không hiển thị dữ liệu
-// - Nếu đã đăng nhập: tiếp tục khởi tạo giao diện và nạp thông tin nhân viên
-const session = await requireAuth();
+// Khởi tạo và xuất Promise xác thực dùng chung cho các Page Controller:
+// - Các trang (dashboard, rooms, bookings, ...) phải await authReadyPromise trước khi gọi Supabase.
+// - Nếu chưa đăng nhập: lập tức chuyển hướng về trang login, không bắn request dữ liệu thừa.
+export const authReadyPromise = requireAuth();
+const session = await authReadyPromise;
 
 // ============================================================================
 // 2. KHỞI TẠO CÁC TÍNH NĂNG GIAO DIỆN CHUNG

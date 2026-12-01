@@ -10,6 +10,8 @@ import { formatCurrency, formatDate, calculateNights, getBookingStatusBadge, get
 import { subscribeHotelRealtime } from '../core/realtime.js';
 import { toast } from '../core/toast.js';
 import { initLucideIcons } from '../main.js';
+import { authReadyPromise } from '../main.js';
+import { store } from '../core/state.js';
 
 // Page Controller State
 const state = {
@@ -27,12 +29,18 @@ const state = {
 
 onReady(async () => {
   try {
+    // Chờ Auth Guard hoàn tất trước khi gọi bất kỳ API Supabase nào
+    const session = await authReadyPromise;
+    if (!session) return;
+
     initElements();
     await loadBookings();
     await loadMiniKPIs();
     subscribeHotelRealtime({
       tables: ['rooms', 'bookings'],
       onAnyChange: async () => {
+        store.markDirty('rooms');
+        store.markDirty('bookings');
         await loadBookings();
         await loadMiniKPIs();
       }
@@ -221,8 +229,9 @@ async function loadMiniKPIs() {
  * Load & Render Bookings Table
  */
 async function loadBookings() {
-  const bookings = await bookingService.filterBookings(state.filters);
+  // Fetch once from Supabase (or cache); then filter synchronously from memory
   const allBookings = await bookingService.getAllBookings();
+  const bookings = bookingService.filterBookingsFromCache(state.filters);
 
   renderCountDisplay(bookings.length, allBookings.length);
   renderTable(bookings);

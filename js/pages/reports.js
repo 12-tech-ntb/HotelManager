@@ -14,6 +14,7 @@ import {
 } from '../core/utils.js';
 import { toast } from '../core/toast.js';
 import { initLucideIcons } from '../main.js';
+import { authReadyPromise } from '../main.js';
 
 const state = {
   period: 'month',
@@ -22,6 +23,10 @@ const state = {
 
 onReady(async () => {
   try {
+    // Chờ Auth Guard hoàn tất trước khi gọi bất kỳ API Supabase nào
+    const session = await authReadyPromise;
+    if (!session) return;
+
     initElements();
     await loadReport();
   } catch (err) {

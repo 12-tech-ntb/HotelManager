@@ -89,58 +89,48 @@ export function mapBookingToDB(b) {
 
 export const bookingService = {
   /**
-   * Get all bookings from Supabase
+   * Get all bookings from Supabase.
+   * Uses in-flight deduplication and smart cache via store.fetchOnce().
    * @returns {Promise<Array>}
    */
   async getAllBookings() {
-    try {
-      const { data, error } = await supabase
-        .from('bookings')
-        .select('*')
-        .order('created_at', { ascending: false });
+    return store.fetchOnce('bookings', async () => {
+      try {
+        const { data, error } = await supabase
+          .from('bookings')
+          .select('*')
+          .order('created_at', { ascending: false });
 
-      if (error) {
-        console.error('[bookingService.getAllBookings] Lỗi truy vấn Supabase:', error);
-        toast.show('Không thể tải danh sách đặt phòng: ' + error.message, 'error');
+        if (error) {
+          console.error('[bookingService.getAllBookings] Lỗi truy vấn Supabase:', error);
+          toast.show('Không thể tải danh sách đặt phòng: ' + error.message, 'error');
+          return store.get('bookings') || [];
+        }
+
+        return (data || []).map(mapBookingFromDB);
+      } catch (err) {
+        console.error('[bookingService.getAllBookings] Ngoại lệ kết nối:', err);
+        toast.show('Lỗi kết nối khi tải danh sách đặt phòng: ' + err.message, 'error');
         return store.get('bookings') || [];
       }
-
-      const bookings = (data || []).map(mapBookingFromDB);
-      store.set('bookings', bookings);
-      return bookings;
-    } catch (err) {
-      console.error('[bookingService.getAllBookings] Ngoại lệ kết nối:', err);
-      toast.show('Lỗi kết nối khi tải danh sách đặt phòng: ' + err.message, 'error');
-      return store.get('bookings') || [];
-    }
+    });
   },
 
   /**
-   * Get recent bookings with optional limit
+   * Invalidate the bookings cache and force a fresh fetch on next call.
+   */
+  invalidateCache() {
+    store.markDirty('bookings');
+  },
+
+  /**
+   * Get recent bookings with optional limit (reuses getAllBookings cache/in-flight deduplication)
    * @param {number} limit 
    * @returns {Promise<Array>}
    */
   async getRecentBookings(limit = 6) {
-    try {
-      const { data, error } = await supabase
-        .from('bookings')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(limit);
-
-      if (error) {
-        console.error('[bookingService.getRecentBookings] Lỗi truy vấn Supabase:', error);
-        toast.show('Không thể tải đơn đặt phòng gần đây: ' + error.message, 'error');
-        const fallback = store.get('bookings') || [];
-        return fallback.slice(0, limit);
-      }
-
-      return (data || []).map(mapBookingFromDB);
-    } catch (err) {
-      console.error('[bookingService.getRecentBookings] Ngoại lệ:', err);
-      const fallback = store.get('bookings') || [];
-      return fallback.slice(0, limit);
-    }
+    const bookings = await this.getAllBookings();
+    return bookings.slice(0, limit);
   },
 
   /**
@@ -173,17 +163,17 @@ export const bookingService = {
   },
 
   /**
-   * Filter bookings by keyword, status, and check-in date
+   * Filter bookings by keyword, status, and check-in date.
+   * Reads directly from the in-memory cache for instant response.
    * @param {Object} filters { search, status, checkInDate }
-   * @returns {Promise<Array>}
+   * @returns {Array}
    */
-  async filterBookings({ search = '', status = 'all', checkInDate = '' } = {}) {
-    let bookings = await this.getAllBookings();
+  filterBookingsFromCache({ search = '', status = 'all', checkInDate = '' } = {}) {
+    let bookings = store.get('bookings') || [];
 
-    // Filter by keyword (ID, customer name, phone, room number)
     if (search && search.trim() !== '') {
       const keyword = search.trim().toLowerCase();
-      bookings = bookings.filter(b => 
+      bookings = bookings.filter(b =>
         b.id.toLowerCase().includes(keyword) ||
         b.customerName.toLowerCase().includes(keyword) ||
         b.customerPhone.toLowerCase().includes(keyword) ||
@@ -192,17 +182,25 @@ export const bookingService = {
       );
     }
 
-    // Filter by status
     if (status && status !== 'all') {
       bookings = bookings.filter(b => b.status === status);
     }
 
-    // Filter by check-in date
     if (checkInDate && checkInDate.trim() !== '') {
       bookings = bookings.filter(b => b.checkInDate === checkInDate.trim());
     }
 
     return bookings;
+  },
+
+  /**
+   * @deprecated Use filterBookingsFromCache() for instant results after initial load.
+   * @param {Object} filters { search, status, checkInDate }
+   * @returns {Promise<Array>}
+   */
+  async filterBookings({ search = '', status = 'all', checkInDate = '' } = {}) {
+    await this.getAllBookings();
+    return this.filterBookingsFromCache({ search, status, checkInDate });
   },
 
   /**
@@ -407,9 +405,11 @@ export const bookingService = {
         await roomService.updateRoomStatus(room.id, "occupied");
       }
 
-      // Update store
-      const bookings = store.get('bookings') || [];
-      store.set('bookings', [newBooking, ...bookings]);
+      // Update store if cache is already populated
+      if (!store.isDirty('bookings')) {
+        const bookings = store.get('bookings') || [];
+        store.set('bookings', [newBooking, ...bookings]);
+      }
 
       return newBooking;
     } catch (err) {

@@ -138,35 +138,46 @@ export function onAuthChange(callback) {
   return supabase.auth.onAuthStateChange(callback);
 }
 
+let _authReadyPromise = null;
+
 /**
  * Auth Guard bảo vệ các trang quản lý:
  * - Nếu CHƯA đăng nhập: ẩn giao diện lập tức để chống nháy nội dung (FOUC),
  *   sau đó chuyển hướng sang trang login.
  * - Nếu ĐÃ đăng nhập: trả về session hợp lệ để trang tiếp tục hiển thị.
+ * - Dùng chung một Promise duy nhất cho toàn trang để tránh gọi getSession() lặp lại.
  * @returns {Promise<Object|null>}
  */
-export async function requireAuth() {
-  const path = window.location.pathname.replace(/\\/g, '/');
-
-  // Trang login không bị guard
-  if (path.endsWith('login.html')) {
-    return null;
+export function requireAuth() {
+  if (_authReadyPromise) {
+    return _authReadyPromise;
   }
 
-  const session = await getSession();
+  _authReadyPromise = (async () => {
+    const path = window.location.pathname.replace(/\\/g, '/');
 
-  if (!session) {
-    // Ẩn giao diện ngay lập tức để người dùng không nhìn thấy dữ liệu mẫu cũ trước khi bị redirect
-    const layout = document.querySelector('.app-layout');
-    if (layout) {
-      layout.style.display = 'none';
+    // Trang login không bị guard
+    if (path.endsWith('login.html')) {
+      return null;
     }
-    document.body.style.display = 'none';
 
-    // Chuyển hướng về trang đăng nhập
-    window.location.replace(getLoginUrl());
-    return null;
-  }
+    const session = await getSession();
 
-  return session;
+    if (!session) {
+      // Ẩn giao diện ngay lập tức để người dùng không nhìn thấy dữ liệu mẫu cũ trước khi bị redirect
+      const layout = document.querySelector('.app-layout');
+      if (layout) {
+        layout.style.display = 'none';
+      }
+      document.body.style.display = 'none';
+
+      // Chuyển hướng về trang đăng nhập
+      window.location.replace(getLoginUrl());
+      return null;
+    }
+
+    return session;
+  })();
+
+  return _authReadyPromise;
 }

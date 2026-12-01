@@ -7,6 +7,7 @@ import { voucherService } from '../services/voucherService.js';
 import { formatCurrency, escapeHTML, onReady } from '../core/utils.js';
 import { toast } from '../core/toast.js';
 import { initLucideIcons } from '../main.js';
+import { authReadyPromise } from '../main.js';
 
 const state = {
   filters: {
@@ -21,6 +22,10 @@ const state = {
 
 onReady(async () => {
   try {
+    // Chờ Auth Guard hoàn tất trước khi gọi bất kỳ API Supabase nào
+    const session = await authReadyPromise;
+    if (!session) return;
+
     initElements();
     await loadVouchers();
   } catch (err) {
